@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS — Offline AI Voice Mission Control",
+  "description": "Offline Intelligent Voice Activation and Command System mission control dashboard with a floating 3D spacecraft hero, live ESP32-S3 telemetry bridge, and aerospace mission modules.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}
