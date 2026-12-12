@@ -12,13 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import { LED_METADATA } from '../../data/missions';
-import { CommandPayload, OperationMode, TelemetryState } from '../../types/jarvis';
+import { ActivityLogEntry, CommandPayload, OperationMode, TelemetryState } from '../../types/jarvis';
 
 interface HardwareControlModalProps {
   open: boolean;
   mode: OperationMode;
   esp32Connected: boolean;
   telemetry: TelemetryState;
+  activityLog: ActivityLogEntry[];
   onClose: () => void;
   onSendCommand: (cmd: Omit<CommandPayload, 'type' | 'requestId'>) => void;
 }
@@ -28,6 +29,7 @@ export const HardwareControlModal: React.FC<HardwareControlModalProps> = ({
   mode,
   esp32Connected,
   telemetry,
+  activityLog,
   onClose,
   onSendCommand,
 }) => {
@@ -99,6 +101,12 @@ export const HardwareControlModal: React.FC<HardwareControlModalProps> = ({
         {isLiveDisconnected && (
           <div className="mt-4 rounded-2xl border border-red-400/35 bg-red-500/10 px-4 py-3 text-xs text-red-200">
             ESP32-S3 is not connected in LIVE mode. Commands cannot be confirmed until you connect via the Python WebSocket Bridge or Web Serial in Connection Settings.
+          </div>
+        )}
+
+        {telemetry.hazardActive && (
+          <div role="alert" className="mt-4 rounded-xl border border-red-400/60 bg-red-500/15 px-4 py-3 text-xs font-mono font-semibold uppercase text-red-200">
+            Hazard warning active · Check Jarvis-Station telemetry
           </div>
         )}
 
@@ -352,6 +360,26 @@ export const HardwareControlModal: React.FC<HardwareControlModalProps> = ({
             </div>
           </div>
         </div>
+
+        <section className="mt-5 rounded-2xl border border-white/15 bg-black/50 p-4" aria-label="Serial Monitor Activity Log">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <h3 className="text-xs font-semibold font-mono uppercase tracking-wider text-white">
+              Serial Monitor / Activity Log
+            </h3>
+            <span className="text-[10px] font-mono text-white/50">LIVE · {activityLog.length} ENTRIES</span>
+          </div>
+          <div className="h-32 overflow-y-auto rounded-xl bg-[#030806] border border-white/10 p-3 font-mono text-[11px] leading-relaxed">
+            {activityLog.length === 0 ? (
+              <p className="text-white/45">Waiting for incoming log messages...</p>
+            ) : (
+              activityLog.map((entry, index) => (
+                <p key={`${entry.timestamp}-${index}`} className="text-emerald-200/90 break-words">
+                  <span className="text-white/45">[{entry.timestamp}]</span> {entry.message}
+                </p>
+              ))
+            )}
+          </div>
+        </section>
       </motion.div>
     </div>
   );

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Check,
+  Bluetooth,
   Copy,
   Link2,
   PlugZap,
@@ -11,7 +12,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { isWebSerialSupported } from '../../services/jarvisConnection';
+import { isWebBluetoothSupported, isWebSerialSupported } from '../../services/jarvisConnection';
 import { ConnectionTransport, OperationMode } from '../../types/jarvis';
 
 interface BridgeSetupModalProps {
@@ -20,12 +21,16 @@ interface BridgeSetupModalProps {
   transport: ConnectionTransport;
   wsUrl: string;
   esp32Connected: boolean;
+  bluetoothConnected: boolean;
+  bluetoothConnecting: boolean;
+  bluetoothDeviceName: string;
   reducedMotion: boolean;
   soundMuted: boolean;
   onChangeMode: (mode: OperationMode) => void;
   onChangeWsUrl: (url: string) => void;
   onConnectWebSocket: () => void;
   onConnectWebSerial: () => void;
+  onConnectBluetooth: () => void;
   onDisconnectLive: () => void;
   onToggleReducedMotion: () => void;
   onToggleSoundMuted: () => void;
@@ -45,12 +50,16 @@ export const BridgeSetupModal: React.FC<BridgeSetupModalProps> = ({
   transport,
   wsUrl,
   esp32Connected,
+  bluetoothConnected,
+  bluetoothConnecting,
+  bluetoothDeviceName,
   reducedMotion,
   soundMuted,
   onChangeMode,
   onChangeWsUrl,
   onConnectWebSocket,
   onConnectWebSerial,
+  onConnectBluetooth,
   onDisconnectLive,
   onToggleReducedMotion,
   onToggleSoundMuted,
@@ -61,6 +70,7 @@ export const BridgeSetupModal: React.FC<BridgeSetupModalProps> = ({
   if (!open) return null;
 
   const serialSupported = isWebSerialSupported();
+  const bluetoothSupported = isWebBluetoothSupported();
 
   const handleCopy = async () => {
     try {
@@ -143,6 +153,7 @@ export const BridgeSetupModal: React.FC<BridgeSetupModalProps> = ({
               </button>
             </div>
           </div>
+
         </div>
 
         {/* Live Transport Options */}
@@ -226,6 +237,35 @@ export const BridgeSetupModal: React.FC<BridgeSetupModalProps> = ({
               className="w-full py-2 rounded-xl bg-white text-[#050505] text-xs font-semibold hover:bg-[#dcff3c] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Select ESP32-S3 Serial Port
+            </button>
+          </div>
+
+          {/* Direct Web Bluetooth API */}
+          <div className="rounded-2xl bg-white/[0.04] border border-white/15 p-4 flex flex-col justify-between gap-3">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bluetooth className="w-4 h-4 text-[#dcff3c]" />
+                  <h3 className="text-sm font-semibold text-white">Direct Web Bluetooth</h3>
+                </div>
+                <span className={`text-[10px] font-mono ${bluetoothConnected ? 'text-[#dcff3c]' : 'text-white/55'}`}>
+                  {bluetoothConnected ? 'CONNECTED' : 'DISCONNECTED'}
+                </span>
+              </div>
+              <p className="text-xs text-white/60 mt-1.5">
+                Connect wirelessly to {bluetoothDeviceName} using Nordic UART or HM-10 BLE UART.
+              </p>
+              <div className="mt-3 text-[11px] font-mono text-white/55">
+                Browser Support: {bluetoothSupported ? 'Web Bluetooth Ready' : 'Unavailable in this browser'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onConnectBluetooth}
+              disabled={bluetoothConnecting}
+              className="w-full py-2 rounded-xl bg-white text-[#050505] text-xs font-semibold hover:bg-[#dcff3c] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+            >
+              {bluetoothConnecting ? 'Connecting to Jarvis-Station...' : 'Connect Bluetooth'}
             </button>
           </div>
         </div>

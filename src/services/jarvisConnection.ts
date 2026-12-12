@@ -36,6 +36,7 @@ export function createDemoTelemetry(): TelemetryState {
 
     temperatureC: 23.4,
     servoAngle: 90,
+    hazardActive: false,
     servoPending: false,
     leds: [false, true, false, false, false],
     ledsPending: false,
@@ -84,6 +85,7 @@ export function createLiveInitialTelemetry(): TelemetryState {
 
     temperatureC: null,
     servoAngle: 90,
+    hazardActive: false,
     servoPending: false,
     leds: [false, false, false, false, false],
     ledsPending: false,
@@ -202,7 +204,12 @@ export function parseBridgeJsonPacket(
         : 'DISCONNECTED'
       : parseHealth(compRaw.inmp441, prev.components.inmp441);
 
-  const tempVal = typeof raw.temperature_c === 'number' ? raw.temperature_c : prev.temperatureC;
+  const tempVal =
+    typeof raw.temp === 'number'
+      ? raw.temp
+      : typeof raw.temperature_c === 'number'
+        ? raw.temperature_c
+        : prev.temperatureC;
 
   const ledsParsed =
     Array.isArray(raw.leds) && raw.leds.length === 5
@@ -249,7 +256,10 @@ export function parseBridgeJsonPacket(
       }
     : prev.ramBreakdown;
 
-  const wakeState = parseWakeState(raw.wake_word_state, prev.wakeWordState);
+  const stateText = typeof raw.state === 'string' ? raw.state.toUpperCase() : '';
+  const wakeState = stateText.includes('ACTIVATED')
+    ? 'WAKE WORD DETECTED'
+    : parseWakeState(raw.wake_word_state ?? raw.state, prev.wakeWordState);
 
   return {
     kind: packetType === 'wake_word' ? 'wake_word' : 'telemetry',
@@ -300,7 +310,13 @@ export function parseBridgeJsonPacket(
       testSamples,
       validationStatus,
       temperatureC: tempVal,
-      servoAngle: typeof raw.servo_angle === 'number' ? raw.servo_angle : prev.servoAngle,
+      servoAngle:
+        typeof raw.servo === 'number'
+          ? raw.servo
+          : typeof raw.servo_angle === 'number'
+            ? raw.servo_angle
+            : prev.servoAngle,
+      hazardActive: typeof raw.harm === 'boolean' ? raw.harm : prev.hazardActive,
       leds: ledsParsed,
       oledText: typeof raw.oled_text === 'string' ? raw.oled_text : prev.oledText,
       buzzerActive: typeof raw.buzzer_active === 'boolean' ? raw.buzzer_active : prev.buzzerActive,
@@ -329,6 +345,166 @@ export interface WebSerialHandle {
 
 export function isWebSerialSupported(): boolean {
   return typeof navigator !== 'undefined' && 'serial' in navigator;
+}
+
+const NORDIC_UART_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const HM10_UART_SERVICE = '0000ffe0-0000-1000-8000-00805f9b34fb';
+
+interface BluetoothCharacteristicLike extends EventTarget {
+  value: DataView | null;
+  properties: { write: boolean; writeWithoutResponse: boolean };
+  startNotifications: () => Promise<BluetoothCharacteristicLike>;
+  writeValue: (value: BufferSource) => Promise<void>;
+}
+
+interface BluetoothServiceLike {
+  getCharacteristic: (uuid: string) => Promise<BluetoothCharacteristicLike>;
+}
+
+interface BluetoothServerLike {
+  getPrimaryService: (uuid: string) => Promise<BluetoothServiceLike>;
+  disconnect: () => void;
+}
+
+interface BluetoothDeviceLike extends EventTarget {
+  name?: string;
+  gatt?: {
+    connected: boolean;
+    connect: () => Promise<BluetoothServerLike>;
+    disconnect: () => void;
+  };
+}
+
+export interface WebBluetoothHandle {
+  deviceName: string;
+  close: () => Promise<void>;
+  sendCommand: (cmd: CommandPayload) => Promise<void>;
+}
+
+export function isWebBluetoothSupported(): boolean {
+  return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+}
+
+export async function connectBluetooth(
+  onJsonLine: (data: Record<string, unknown>) => void,
+  onDisconnect: (reason?: string) => void,
+): Promise<WebBluetoothHandle> {
+  const bluetooth = (navigator as Navigator & {
+    bluetooth?: {
+      requestDevice: (options: {
+        filters: Array<{ namePrefix: string }>;
+        optionalServices: string[];
+      }) => Promise<BluetoothDeviceLike>;
+    };
+  }).bluetooth;
+  if (!bluetooth) {
+    throw new Error('Web Bluetooth is not supported in this browser. Use Chrome or Edge over HTTPS.');
+  }
+
+  const device = await bluetooth.requestDevice({
+    filters: [{ namePrefix: 'Jarvis' }],
+    optionalServices: [NORDIC_UART_SERVICE, HM10_UART_SERVICE],
+  });
+  if (!device.gatt) throw new Error('The selected Bluetooth device does not support GATT.');
+
+  const server = await device.gatt.connect();
+  let notifyCharacteristic: BluetoothCharacteristicLike | null = null;
+  let writeCharacteristic: BluetoothCharacteristicLike | null = null;
+  const profiles = [
+    {
+      service: NORDIC_UART_SERVICE,
+      notify: '6e400003-b5a3-f393-e0a9-e50e24dcca9e',
+      write: '6e400002-b5a3-f393-e0a9-e50e24dcca9e',
+    },
+    {
+      service: HM10_UART_SERVICE,
+      notify: '0000ffe1-0000-1000-8000-00805f9b34fb',
+      write: '0000ffe1-0000-1000-8000-00805f9b34fb',
+    },
+  ];
+
+  for (const profile of profiles) {
+    try {
+      const service = await server.getPrimaryService(profile.service);
+      notifyCharacteristic = await service.getCharacteristic(profile.notify);
+      try {
+        writeCharacteristic = await service.getCharacteristic(profile.write);
+      } catch {
+        writeCharacteristic = null;
+      }
+      break;
+    } catch {
+      notifyCharacteristic = null;
+    }
+  }
+
+  if (!notifyCharacteristic) {
+    device.gatt.disconnect();
+    throw new Error('No supported BLE UART service found (Nordic UART or HM-10).');
+  }
+
+  let lineBuffer = '';
+  let closed = false;
+  const decoder = new TextDecoder();
+  const handleText = (text: string) => {
+    lineBuffer += text;
+    const lines = lineBuffer.split(/\r?\n/);
+    lineBuffer = lines.pop() ?? '';
+    for (const line of lines) {
+      try {
+        onJsonLine(JSON.parse(line.trim()) as Record<string, unknown>);
+      } catch {
+        // Ignore partial lines and non-JSON Bluetooth data.
+      }
+    }
+    if (lineBuffer.trim().startsWith('{')) {
+      try {
+        onJsonLine(JSON.parse(lineBuffer.trim()) as Record<string, unknown>);
+        lineBuffer = '';
+      } catch {
+        // Wait for the rest of a fragmented JSON packet.
+      }
+    }
+  };
+  const onValueChanged = (event: Event) => {
+    const characteristic = event.target as BluetoothCharacteristicLike | null;
+    if (characteristic?.value) {
+      handleText(decoder.decode(characteristic.value, { stream: true }));
+    }
+  };
+  const onGattDisconnect = () => {
+    if (!closed) onDisconnect('Jarvis-Station Bluetooth link lost');
+  };
+
+  device.addEventListener('gattserverdisconnected', onGattDisconnect);
+  notifyCharacteristic.addEventListener('characteristicvaluechanged', onValueChanged);
+  try {
+    await notifyCharacteristic.startNotifications();
+  } catch (error) {
+    device.removeEventListener('gattserverdisconnected', onGattDisconnect);
+    notifyCharacteristic.removeEventListener('characteristicvaluechanged', onValueChanged);
+    device.gatt.disconnect();
+    throw error;
+  }
+
+  return {
+    deviceName: device.name || 'Jarvis-Station',
+    sendCommand: async (cmd) => {
+      if (
+        !writeCharacteristic ||
+        (!writeCharacteristic.properties.write && !writeCharacteristic.properties.writeWithoutResponse)
+      ) {
+        throw new Error('The connected Bluetooth device does not support writes.');
+      }
+      await writeCharacteristic.writeValue(new TextEncoder().encode(`${JSON.stringify(cmd)}\n`));
+    },
+    close: async () => {
+      closed = true;
+      notifyCharacteristic?.removeEventListener('characteristicvaluechanged', onValueChanged);
+      device.removeEventListener('gattserverdisconnected', onGattDisconnect);
+      if (device.gatt?.connected) device.gatt.disconnect();
+    },
+  };
 }
 
 export async function connectDirectWebSerial(

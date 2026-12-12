@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bell,
+  Bluetooth,
   Cpu,
   Search,
   Settings,
@@ -22,6 +23,10 @@ interface TopNavProps {
   mode: OperationMode;
   transport: ConnectionTransport;
   esp32Connected: boolean;
+  bluetoothConnected: boolean;
+  bluetoothConnecting: boolean;
+  bluetoothDeviceName: string;
+  wakeWordActivated: boolean;
   notifications: SystemNotification[];
   onBackReset: () => void;
   onSelectSearchResult: (entry: SearchableEntry) => void;
@@ -29,12 +34,17 @@ interface TopNavProps {
   onOpenHardware: () => void;
   onOpenAnalytics: () => void;
   onToggleMode: () => void;
+  onConnectBluetooth: () => void;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
   mode,
   transport,
   esp32Connected,
+  bluetoothConnected,
+  bluetoothConnecting,
+  bluetoothDeviceName,
+  wakeWordActivated,
   notifications,
   onBackReset,
   onSelectSearchResult,
@@ -42,6 +52,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   onOpenHardware,
   onOpenAnalytics,
   onToggleMode,
+  onConnectBluetooth,
 }) => {
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -61,6 +72,7 @@ export const TopNav: React.FC<TopNavProps> = ({
 
   const usbStatusLabel = useMemo(() => {
     if (mode === 'DEMO') return 'SIMULATED USB';
+    if (transport === 'WEB_BLUETOOTH' && esp32Connected) return 'BLUETOOTH ACTIVE';
     if (transport === 'WEB_SERIAL' && esp32Connected) return 'USB SERIAL ACTIVE';
     if (transport === 'WEBSOCKET_BRIDGE' && esp32Connected) return 'BRIDGE + ESP32';
     if (transport === 'WEBSOCKET_BRIDGE') return 'BRIDGE WAIT ESP32';
@@ -95,8 +107,8 @@ export const TopNav: React.FC<TopNavProps> = ({
             <div className="text-lg sm:text-xl font-semibold tracking-[0.14em] text-white whitespace-nowrap">
               JARVIS
             </div>
-            <div className="text-[10px] tracking-[0.2em] text-white/75 uppercase whitespace-nowrap mt-0.5">
-              OFFLINE MISSION CONTROL
+            <div className={`text-[10px] tracking-[0.2em] uppercase whitespace-nowrap mt-0.5 ${wakeWordActivated ? 'text-[#dcff3c] font-semibold' : 'text-white/75'}`}>
+              {wakeWordActivated ? 'JARVIS ACTIVATED' : 'OFFLINE MISSION CONTROL'}
             </div>
           </div>
         </div>
@@ -238,6 +250,27 @@ export const TopNav: React.FC<TopNavProps> = ({
           />
           <span className="hidden xl:inline font-mono text-[11px]">
             {mode === 'DEMO' ? 'ESP32 SIM' : esp32Connected ? 'ESP32 LIVE' : 'CONNECT'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onConnectBluetooth}
+          disabled={bluetoothConnecting}
+          aria-label={`Connect Bluetooth to ${bluetoothDeviceName}`}
+          title={`Jarvis-Station Bluetooth: ${bluetoothConnected ? 'Connected' : 'Disconnected'}`}
+          className={`h-10 px-2.5 rounded-full border flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait ${
+            bluetoothConnected
+              ? 'border-[#dcff3c]/50 bg-[#dcff3c]/15 text-[#dcff3c]'
+              : 'border-white/25 bg-white/10 text-white hover:border-[#dcff3c]'
+          }`}
+        >
+          <Bluetooth className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden 2xl:inline text-[10px] font-mono">
+            {bluetoothConnected ? bluetoothDeviceName : 'Connect Bluetooth'}
+          </span>
+          <span className="text-[9px] font-mono whitespace-nowrap">
+            {bluetoothConnecting ? 'CONNECTING' : bluetoothConnected ? 'CONNECTED' : 'DISCONNECTED'}
           </span>
         </button>
 

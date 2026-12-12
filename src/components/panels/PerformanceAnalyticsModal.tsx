@@ -382,6 +382,26 @@ export const PerformanceAnalyticsModal: React.FC<PerformanceAnalyticsModalProps>
               </div>
             </div>
           </div>
+
+          <section className="lg:col-span-2 rounded-2xl bg-white/[0.04] border border-white/15 p-4 sm:p-5" aria-label="Live hardware readings">
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-white mb-3">
+              Live Hardware Readings
+            </h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-black/35 border border-white/10 p-3">
+                <div className="text-[10px] text-white/55">Cabin Temperature</div>
+                <div className="text-lg font-mono font-semibold text-white mt-0.5 tabular-nums">
+                  {telemetry.temperatureC !== null ? `${telemetry.temperatureC.toFixed(1)} °C` : 'N/A'}
+                </div>
+              </div>
+              <div className="rounded-xl bg-black/35 border border-white/10 p-3">
+                <div className="text-[10px] text-white/55">Ground Station / Servo Angle</div>
+                <div className="text-lg font-mono font-semibold text-white mt-0.5 tabular-nums">
+                  {telemetry.servoAngle}°
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </motion.div>
     </div>

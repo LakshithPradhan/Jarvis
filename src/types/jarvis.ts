@@ -1,6 +1,11 @@
 export type OperationMode = 'DEMO' | 'LIVE';
 
-export type ConnectionTransport = 'SIMULATED' | 'WEBSOCKET_BRIDGE' | 'WEB_SERIAL' | 'DISCONNECTED';
+export type ConnectionTransport =
+  | 'SIMULATED'
+  | 'WEBSOCKET_BRIDGE'
+  | 'WEB_SERIAL'
+  | 'WEB_BLUETOOTH'
+  | 'DISCONNECTED';
 
 export type WakeWordState =
   | 'LISTENING'
@@ -70,6 +75,7 @@ export interface TelemetryState {
   // Physical hardware readings
   temperatureC: number | null;
   servoAngle: number;
+  hazardActive: boolean;
   servoPending: boolean;
   leds: [boolean, boolean, boolean, boolean, boolean];
   ledsPending: boolean;
@@ -89,6 +95,11 @@ export interface TelemetryHistoryPoint {
   cpuIdle: number | null;
   cpuInference: number | null;
   latencyMs: number | null;
+}
+
+export interface ActivityLogEntry {
+  timestamp: string;
+  message: string;
 }
 
 export interface MissionApplication {

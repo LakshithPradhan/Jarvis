@@ -134,7 +134,9 @@ export const WakeWordCard: React.FC<WakeWordCardProps> = ({
     telemetry.wakeWordState === 'COMMAND RECEIVED';
 
   const stateBadgeTone =
-    telemetry.wakeWordState === 'ERROR'
+    telemetry.hazardActive
+      ? 'text-red-100 border-red-300/70 bg-red-600/80'
+      : telemetry.wakeWordState === 'ERROR'
       ? 'text-[#ff7878] border-[#ff7878]/40 bg-[#ff7878]/15'
       : isActivated
         ? 'text-[#050505] border-[#dcff3c] bg-[#dcff3c]'
@@ -147,7 +149,7 @@ export const WakeWordCard: React.FC<WakeWordCardProps> = ({
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, delay: 0.25 }}
-      className="jarvis-glass rounded-[1.75rem] p-4 sm:p-5 flex flex-col justify-between gap-3.5"
+      className={`jarvis-glass rounded-[1.75rem] p-4 sm:p-5 flex flex-col justify-between gap-3.5 ${telemetry.hazardActive ? 'ring-2 ring-red-500' : ''}`}
       aria-label="Wake Word Intelligence"
     >
       <div className="flex items-start justify-between gap-3">
@@ -182,7 +184,7 @@ export const WakeWordCard: React.FC<WakeWordCardProps> = ({
         <span
           className={`text-[10px] font-mono font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full border transition-colors ${stateBadgeTone}`}
         >
-          {isActivated ? 'JARVIS ACTIVATED' : telemetry.wakeWordState}
+          {telemetry.hazardActive ? 'HAZARD ALERT' : isActivated ? 'JARVIS ACTIVATED' : telemetry.wakeWordState}
         </span>
       </div>
 
@@ -559,14 +561,14 @@ export const HardwareTelemetryCard: React.FC<HardwareTelemetryCardProps> = ({
     { label: 'ESP32-S3 (USB)', status: telemetry.components.esp32 },
     { label: 'INMP441 Mic', status: telemetry.components.inmp441 },
     {
-      label: 'DS18B20 Temp',
+      label: 'Cabin Temperature',
       status: telemetry.components.ds18b20,
       detail:
         telemetry.temperatureC !== null ? `${telemetry.temperatureC.toFixed(1)}°C` : 'N/A',
     },
     { label: 'SSD1306 OLED', status: telemetry.components.oled },
     {
-      label: 'SG90 Servo',
+      label: 'Ground Station Servo Angle',
       status: telemetry.components.servo,
       detail: `${telemetry.servoAngle}°`,
     },

@@ -6,6 +6,7 @@ import {
   SearchableEntry,
 } from './data/missions';
 import {
+  ActivityLogEntry,
   CommandPayload,
   ConnectionTransport,
   MissionApplication,
@@ -18,10 +19,12 @@ import {
   ToastMessage,
 } from './types/jarvis';
 import {
+  connectBluetooth,
   connectDirectWebSerial,
   createDemoTelemetry,
   createLiveInitialTelemetry,
   parseBridgeJsonPacket,
+  WebBluetoothHandle,
   WebSerialHandle,
 } from './services/jarvisConnection';
 import { jarvisAudio } from './services/audioEngine';
@@ -55,6 +58,9 @@ export default function App() {
   const [wsUrl, setWsUrl] = useState('ws://localhost:8765');
 
   const [telemetry, setTelemetry] = useState<TelemetryState>(() => createDemoTelemetry());
+  const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
+  const [bluetoothConnecting, setBluetoothConnecting] = useState(false);
+  const [bluetoothDeviceName, setBluetoothDeviceName] = useState('Jarvis-Station');
   const [history, setHistory] = useState<TelemetryHistoryPoint[]>(() => {
     const now = Date.now();
     return Array.from({ length: 12 }, (_, idx) => ({
@@ -101,8 +107,11 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const serialRef = useRef<WebSerialHandle | null>(null);
+  const bluetoothRef = useRef<WebBluetoothHandle | null>(null);
   const telemetryRef = useRef(telemetry);
   telemetryRef.current = telemetry;
+  const hazardActiveRef = useRef(telemetry.hazardActive);
+  hazardActiveRef.current = telemetry.hazardActive;
   const pendingTimersRef = useRef<Map<string, number>>(new Map());
 
   const showToast = useCallback(
@@ -221,6 +230,11 @@ export default function App() {
       await serialRef.current.close();
       serialRef.current = null;
     }
+    if (bluetoothRef.current) {
+      const handle = bluetoothRef.current;
+      bluetoothRef.current = null;
+      await handle.close();
+    }
     pendingTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
     pendingTimersRef.current.clear();
   }, []);
@@ -228,6 +242,22 @@ export default function App() {
   const handleIncomingLivePacket = useCallback(
     (raw: Record<string, unknown>) => {
       const parsed = parseBridgeJsonPacket(raw, telemetryRef.current);
+      if (typeof raw.log === 'string') {
+        setActivityLog((entries) => [
+          ...entries.slice(-99),
+          { timestamp: formatClockTime(), message: raw.log as string },
+        ]);
+      }
+
+      const previousHazardState = hazardActiveRef.current;
+      if (typeof parsed.patch?.hazardActive === 'boolean') {
+        hazardActiveRef.current = parsed.patch.hazardActive;
+      }
+      if (parsed.patch?.hazardActive && !previousHazardState) {
+        jarvisAudio.playTone('alert', soundMuted);
+        showToast('Hazard warning received from Jarvis-Station', 'error');
+        pushNotification('Hazard Alert', 'Incoming telemetry marked a hazard as active.', 'error');
+      }
 
       if (parsed.kind === 'error') {
         showToast(parsed.ackMessage || 'Hardware bridge error', 'error');
@@ -398,6 +428,46 @@ export default function App() {
     }
   }, [disconnectLiveTransports, handleIncomingLivePacket, pushNotification, showToast]);
 
+  const connectBluetoothStation = useCallback(async () => {
+    setBluetoothConnecting(true);
+    const connectionPromise = connectBluetooth(
+      handleIncomingLivePacket,
+      (reason) => {
+        bluetoothRef.current = null;
+        setTransport('DISCONNECTED');
+        setTelemetry((prev) => ({
+          ...prev,
+          components: { ...prev.components, esp32: 'DISCONNECTED' },
+        }));
+        showToast(reason || 'Jarvis-Station disconnected', 'error');
+      },
+    );
+    await disconnectLiveTransports();
+    setMode('LIVE');
+    setTransport('DISCONNECTED');
+    setTelemetry(createLiveInitialTelemetry());
+    setHistory([]);
+
+    try {
+      const handle = await connectionPromise;
+      bluetoothRef.current = handle;
+      setBluetoothDeviceName(handle.deviceName);
+      setTransport('WEB_BLUETOOTH');
+      setTelemetry((prev) => ({
+        ...prev,
+        kwsModelStatus: 'BLUETOOTH LINK OPEN (AWAITING PACKETS)',
+        components: { ...prev.components, esp32: 'CONNECTED' },
+      }));
+      showToast(`Connected to ${handle.deviceName} over Bluetooth`, 'success');
+      pushNotification('Bluetooth Connected', `${handle.deviceName} is streaming BLE telemetry.`, 'success');
+    } catch (error) {
+      setTransport('DISCONNECTED');
+      showToast(error instanceof Error ? error.message : 'Bluetooth connection failed', 'error');
+    } finally {
+      setBluetoothConnecting(false);
+    }
+  }, [disconnectLiveTransports, handleIncomingLivePacket, pushNotification, showToast]);
+
   const handleDisconnectLive = useCallback(async () => {
     await disconnectLiveTransports();
     setTransport('DISCONNECTED');
@@ -462,7 +532,8 @@ export default function App() {
       // LIVE MODE: Require active link and wait for real ESP32 ack
       const isLiveConnected =
         (transport === 'WEBSOCKET_BRIDGE' && wsRef.current?.readyState === WebSocket.OPEN) ||
-        (transport === 'WEB_SERIAL' && serialRef.current !== null);
+        (transport === 'WEB_SERIAL' && serialRef.current !== null) ||
+        (transport === 'WEB_BLUETOOTH' && bluetoothRef.current !== null);
 
       if (!isLiveConnected) {
         showToast('ESP32 disconnected — cannot send command', 'error');
@@ -497,6 +568,8 @@ export default function App() {
           wsRef.current.send(JSON.stringify(payload));
         } else if (transport === 'WEB_SERIAL' && serialRef.current) {
           await serialRef.current.sendCommand(payload);
+        } else if (transport === 'WEB_BLUETOOTH' && bluetoothRef.current) {
+          await bluetoothRef.current.sendCommand(payload);
         }
       } catch {
         window.clearTimeout(timer);
@@ -508,7 +581,7 @@ export default function App() {
           buzzerPending: false,
           oledPending: false,
         }));
-        showToast('Serial dispatch failed', 'error');
+        showToast('Hardware command dispatch failed', 'error');
       }
     },
     [mode, showToast, soundMuted, transport],
@@ -666,13 +739,13 @@ export default function App() {
       <CustomCursor hoveringSpacecraft={hoveringSpacecraft} disabled={reducedMotion} />
 
       {/* Outer Rounded Artboard */}
-      <div className="max-w-[1460px] mx-auto rounded-[2.4rem] overflow-hidden bg-[#050505] border border-white/10 shadow-[0_30px_100px_rgba(0,0,0,0.8)]">
+      <div className={`max-w-[1460px] mx-auto rounded-[2.4rem] overflow-hidden bg-[#050505] border shadow-[0_30px_100px_rgba(0,0,0,0.8)] ${telemetry.hazardActive ? 'border-red-500 ring-2 ring-red-500/70' : 'border-white/10'}`}>
         {/* === HERO SECTION (~61% desktop composition, sage-green gradient) === */}
         <motion.main
           initial={reducedMotion ? false : { filter: 'blur(10px)', opacity: 0.7 }}
           animate={{ filter: 'blur(0px)', opacity: 1 }}
           transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
-          className="relative rounded-[2.4rem] bg-gradient-to-br from-[#7f9484] via-[#8ea192] to-[#a2ae9f] overflow-hidden"
+          className={`relative rounded-[2.4rem] bg-gradient-to-br from-[#7f9484] via-[#8ea192] to-[#a2ae9f] overflow-hidden ${telemetry.hazardActive ? 'ring-2 ring-inset ring-red-500' : ''}`}
         >
           {/* Subtle atmospheric radial luminance */}
           <div
@@ -685,6 +758,10 @@ export default function App() {
             mode={mode}
             transport={transport}
             esp32Connected={telemetry.components.esp32 === 'CONNECTED'}
+            bluetoothConnected={transport === 'WEB_BLUETOOTH'}
+            bluetoothConnecting={bluetoothConnecting}
+            bluetoothDeviceName={bluetoothDeviceName}
+            wakeWordActivated={telemetry.wakeWordState === 'WAKE WORD DETECTED' || telemetry.wakeWordState === 'COMMAND RECEIVED'}
             notifications={notifications}
             onBackReset={() => {
               setActiveFilter('All Missions');
@@ -697,7 +774,18 @@ export default function App() {
             onOpenHardware={() => setHardwareModalOpen(true)}
             onOpenAnalytics={() => setAnalyticsModalOpen(true)}
             onToggleMode={() => void switchMode(mode === 'DEMO' ? 'LIVE' : 'DEMO')}
+            onConnectBluetooth={() => void connectBluetoothStation()}
           />
+
+          {telemetry.hazardActive && (
+            <div
+              role="alert"
+              className="relative z-30 mx-4 sm:mx-7 mb-3 flex items-center gap-2 rounded-xl border border-red-300/70 bg-red-950/85 px-4 py-2.5 text-xs font-mono font-semibold uppercase text-red-100 shadow-lg"
+            >
+              <Activity className="h-4 w-4 shrink-0 text-red-300" />
+              <span>Hazard warning active · Jarvis-Station reports unsafe conditions</span>
+            </div>
+          )}
 
           {/* Central Interactive 3D Spacecraft Viewport (Desktop: full-bleed center stage; Mobile: dedicated block below headline) */}
           <div className="hidden lg:block absolute inset-x-0 top-20 bottom-10 z-10 pointer-events-auto">
@@ -905,6 +993,7 @@ export default function App() {
         mode={mode}
         esp32Connected={telemetry.components.esp32 === 'CONNECTED'}
         telemetry={telemetry}
+        activityLog={activityLog}
         onClose={() => setHardwareModalOpen(false)}
         onSendCommand={(cmd) => void sendHardwareCommand(cmd)}
       />
@@ -926,12 +1015,16 @@ export default function App() {
         transport={transport}
         wsUrl={wsUrl}
         esp32Connected={telemetry.components.esp32 === 'CONNECTED'}
+        bluetoothConnected={transport === 'WEB_BLUETOOTH'}
+        bluetoothConnecting={bluetoothConnecting}
+        bluetoothDeviceName={bluetoothDeviceName}
         reducedMotion={reducedMotion}
         soundMuted={soundMuted}
         onChangeMode={(next) => void switchMode(next)}
         onChangeWsUrl={setWsUrl}
         onConnectWebSocket={() => void connectWebSocketBridge()}
         onConnectWebSerial={() => void connectWebSerial()}
+        onConnectBluetooth={() => void connectBluetoothStation()}
         onDisconnectLive={() => void handleDisconnectLive()}
         onToggleReducedMotion={() => setReducedMotion((r) => !r)}
         onToggleSoundMuted={() => setSoundMuted((m) => !m)}
